@@ -19,14 +19,13 @@ type App struct {
 	bus         *message.Bus
 	store       *store.Store
 	mu          sync.Mutex
-	chatHistory []models.ChatMessage
+	sessions    []*models.ChatSession
+	activeSessionID string
 }
 
 // NewApp creates a new App application struct
 func NewApp() *App {
-	return &App{
-		chatHistory: make([]models.ChatMessage, 0),
-	}
+	return &App{}
 }
 
 // startup is called when the app starts
@@ -35,187 +34,254 @@ func (a *App) startup(ctx context.Context) {
 	a.manager = ai.NewManager()
 	a.bus = message.NewBus()
 
-	// 初始化存储
 	var err error
 	a.store, err = store.NewStore("aichat.db")
 	if err != nil {
 		fmt.Printf("Warning: Failed to initialize store: %v\n", err)
-	} else {
-		// 加载已保存的角色
-		roles, err := a.store.GetAIRoles()
-		if err == nil {
-			for _, role := range roles {
-				a.manager.AddRole(role)
-			}
+		return
+	}
+
+	// 加载角色
+	roles, err := a.store.GetAIRoles()
+	if err == nil {
+		for _, role := range roles {
+			a.manager.AddRole(role)
 		}
-		// 加载历史消息
-		msgs, err := a.store.GetMessages(100)
-		if err == nil {
-			a.chatHistory = msgs
-		}
+	}
+
+	// 加载会话
+	a.sessions, err = a.store.GetSessions()
+	if err == nil && len(a.sessions) > 0 {
+		a.activeSessionID = a.sessions[0].ID
 	}
 }
 
-// GetGreeting returns a greeting
-func (a *App) GetGreeting() string {
-	return "欢迎使用 AI 群聊助手！"
-}
+// ====== 角色管理 ======
 
-// AddAIRole 添加 AI 角色
 func (a *App) AddAIRole(role models.AIRole) error {
 	role.ID = store.GenerateID()
 	if err := a.manager.AddRole(&role); err != nil {
 		return err
 	}
-	if a.store != nil {
-		return a.store.SaveAIRole(&role)
-	}
-	return nil
+	return a.store.SaveAIRole(&role)
 }
 
-// RemoveAIRole 删除 AI 角色
 func (a *App) RemoveAIRole(id string) error {
 	if err := a.manager.RemoveRole(id); err != nil {
 		return err
 	}
-	if a.store != nil {
-		return a.store.DeleteAIRole(id)
-	}
-	return nil
+	return a.store.DeleteAIRole(id)
 }
 
-// GetAIRoles 获取所有 AI 角色
 func (a *App) GetAIRoles() []*models.AIRole {
 	return a.manager.ListRoles()
 }
 
-// GetRoleMentions 获取角色名到 ID 的映射（用于 @ 补全）
-func (a *App) GetRoleMentions() map[string]string {
-	roles := a.manager.ListRoles()
-	result := make(map[string]string)
-	for _, role := range roles {
-		result[role.Name] = role.ID
-	}
-	return result
+// ====== 会话管理 ======
+
+func (a *App) GetSessions() []*models.ChatSession {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.sessions
 }
 
-// SendMessage 发送消息并获取 AI 回复
+func (a *App) CreateSession(name string, roleIDs []string) (*models.ChatSession, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	if name == "" {
+		name = fmt.Sprintf("新对话 %d", len(a.sessions)+1)
+	}
+
+	sess := &models.ChatSession{
+		ID:        store.GenerateID(),
+		Name:      name,
+		RoleIDs:   roleIDs,
+		CreatedAt: store.Now(),
+		UpdatedAt: store.Now(),
+	}
+
+	if err := a.store.CreateSession(sess); err != nil {
+		return nil, err
+	}
+
+	a.sessions = append([]*models.ChatSession{sess}, a.sessions...)
+	a.activeSessionID = sess.ID
+	return sess, nil
+}
+
+func (a *App) DeleteSession(id string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	if err := a.store.DeleteSession(id); err != nil {
+		return err
+	}
+
+	// 从内存中移除
+	for i, s := range a.sessions {
+		if s.ID == id {
+			a.sessions = append(a.sessions[:i], a.sessions[i+1:]...)
+			break
+		}
+	}
+
+	// 如果删除的是当前会话，切换到第一个
+	if a.activeSessionID == id && len(a.sessions) > 0 {
+		a.activeSessionID = a.sessions[0].ID
+	} else if len(a.sessions) == 0 {
+		a.activeSessionID = ""
+	}
+
+	return nil
+}
+
+func (a *App) SwitchSession(id string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.activeSessionID = id
+}
+
+func (a *App) RenameSession(id string, name string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	for _, s := range a.sessions {
+		if s.ID == id {
+			s.Name = name
+			s.UpdatedAt = store.Now()
+			return a.store.UpdateSession(s)
+		}
+	}
+	return fmt.Errorf("session not found")
+}
+
+func (a *App) GetActiveSessionID() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.activeSessionID
+}
+
+// ====== 消息 ======
+
 func (a *App) SendMessage(content string) string {
-	if content == "" {
+	if content == "" || a.activeSessionID == "" {
 		return ""
 	}
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	// 保存用户消息
+	sessionID := a.activeSessionID
+
 	userMsg := models.ChatMessage{
 		ID:        store.GenerateID(),
+		SessionID: sessionID,
 		RoleID:    "user",
 		Content:   content,
 		Timestamp: store.Now(),
 		Mentions:  a.bus.ParseMentions(content),
 	}
-	a.chatHistory = append(a.chatHistory, userMsg)
-	if a.store != nil {
-		a.store.SaveMessage(&userMsg)
+	if err := a.store.SaveMessage(&userMsg); err != nil {
+		return ""
 	}
 
-	// 解析提及的角色
+	// 更新会话消息数
+	for _, s := range a.sessions {
+		if s.ID == sessionID {
+			s.MessageCount++
+			break
+		}
+	}
+
 	mentions := userMsg.Mentions
 	if len(mentions) == 0 {
-		// 如果没有 @ 任何人，返回空，由前端决定如何处理
 		return ""
 	}
 
 	return strings.Join(mentions, ",")
 }
 
-// QueryAI 查询 AI（同步）
 func (a *App) QueryAI(roleID string) (string, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+
+	if a.activeSessionID == "" {
+		return "", fmt.Errorf("no active session")
+	}
 
 	role, err := a.manager.GetRole(roleID)
 	if err != nil {
 		return "", err
 	}
 
-	// 获取最近的消息作为上下文
-	history := a.getRecentHistory(20)
+	history, _ := a.store.GetMessagesBySession(a.activeSessionID, 20)
 
-	reply, err := a.manager.QueryAI(a.ctx, "", role, history)
+	reply, err := a.manager.QueryAI(a.ctx, role, history)
 	if err != nil {
 		return "", err
 	}
 
-	// 保存 AI 回复
 	aiMsg := models.ChatMessage{
 		ID:        store.GenerateID(),
+		SessionID: a.activeSessionID,
 		RoleID:    roleID,
 		Content:   reply,
 		Timestamp: store.Now(),
 	}
-	a.chatHistory = append(a.chatHistory, aiMsg)
-	if a.store != nil {
-		a.store.SaveMessage(&aiMsg)
-	}
+	a.store.SaveMessage(&aiMsg)
 
 	return reply, nil
 }
 
-// GetMessages 获取历史消息
 func (a *App) GetMessages(limit int) []models.ChatMessage {
 	a.mu.Lock()
-	defer a.mu.Unlock()
+	sessionID := a.activeSessionID
+	a.mu.Unlock()
 
-	if limit <= 0 || limit > len(a.chatHistory) {
-		limit = len(a.chatHistory)
+	if sessionID == "" {
+		return nil
 	}
 
-	start := len(a.chatHistory) - limit
-	if start < 0 {
-		start = 0
-	}
-
-	result := make([]models.ChatMessage, len(a.chatHistory)-start)
-	copy(result, a.chatHistory[start:])
-	return result
+	msgs, _ := a.store.GetMessagesBySession(sessionID, limit)
+	return msgs
 }
 
-// ClearChat 清空聊天记录
 func (a *App) ClearChat() {
 	a.mu.Lock()
-	defer a.mu.Unlock()
+	sessionID := a.activeSessionID
+	a.mu.Unlock()
 
-	a.chatHistory = make([]models.ChatMessage, 0)
-	if a.store != nil {
-		a.store.ClearMessages()
+	if sessionID == "" {
+		return
 	}
+
+	a.store.ClearSessionMessages(sessionID)
 }
 
-// StartDebate 启动辩论模式
+// ====== 辩论 ======
+
 func (a *App) StartDebate(topic string, roleIDs []string) []string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	if len(roleIDs) < 2 {
+	if len(roleIDs) < 2 || a.activeSessionID == "" {
 		return nil
 	}
 
-	var replies []string
-	history := a.getRecentHistory(10)
+	sessionID := a.activeSessionID
+	history, _ := a.store.GetMessagesBySession(sessionID, 10)
 
-	// 添加辩论主题到历史
 	topicMsg := models.ChatMessage{
 		ID:        store.GenerateID(),
+		SessionID: sessionID,
 		RoleID:    "user",
 		Content:   fmt.Sprintf("【辩论主题】%s\n请各位 AI 依次发表观点。", topic),
 		Timestamp: store.Now(),
 	}
-	a.chatHistory = append(a.chatHistory, topicMsg)
+	a.store.SaveMessage(&topicMsg)
 
-	// 每个 AI 依次发言
+	var replies []string
 	for _, roleID := range roleIDs {
 		role, err := a.manager.GetRole(roleID)
 		if err != nil {
@@ -223,12 +289,9 @@ func (a *App) StartDebate(topic string, roleIDs []string) []string {
 		}
 
 		debatePrompt := fmt.Sprintf("当前辩论主题：%s\n请发表你的观点和论据。", topic)
-		ctxWithPrompt := append(history, models.ChatMessage{
-			RoleID:  "user",
-			Content: debatePrompt,
-		})
+		ctxMsg := append(history, models.ChatMessage{RoleID: "user", Content: debatePrompt})
 
-		reply, err := a.manager.QueryAI(a.ctx, "", role, ctxWithPrompt)
+		reply, err := a.manager.QueryAI(a.ctx, role, ctxMsg)
 		if err != nil {
 			continue
 		}
@@ -237,49 +300,45 @@ func (a *App) StartDebate(topic string, roleIDs []string) []string {
 
 		aiMsg := models.ChatMessage{
 			ID:        store.GenerateID(),
+			SessionID: sessionID,
 			RoleID:    roleID,
 			Content:   reply,
 			Timestamp: store.Now(),
 		}
-		a.chatHistory = append(a.chatHistory, aiMsg)
-		if a.store != nil {
-			a.store.SaveMessage(&aiMsg)
-		}
+		a.store.SaveMessage(&aiMsg)
 	}
 
 	return replies
 }
 
-// ExportChatJSON 导出聊天记录为 JSON
+// ====== 导出 ======
+
 func (a *App) ExportChatJSON() string {
 	a.mu.Lock()
-	defer a.mu.Unlock()
+	sessionID := a.activeSessionID
+	msgs, _ := a.store.GetMessagesBySession(sessionID, 0)
+	a.mu.Unlock()
 
 	var sb strings.Builder
 	sb.WriteString("[\n")
-
-	for i, msg := range a.chatHistory {
+	for i, msg := range msgs {
 		if i > 0 {
 			sb.WriteString(",\n")
 		}
-		sb.WriteString(fmt.Sprintf(`  {
-    "id": "%s",
-    "role": "%s",
-    "content": "%s",
-    "timestamp": "%s"
-  }`, msg.ID, msg.RoleID, escapeJSON(msg.Content), msg.Timestamp.Format("2006-01-02 15:04:05")))
+		sb.WriteString(fmt.Sprintf(`  {"id":"%s","role":"%s","content":"%s","timestamp":"%s"}`,
+			msg.ID, msg.RoleID, escapeJSON(msg.Content), msg.Timestamp.Format("2006-01-02 15:04:05")))
 	}
-
 	sb.WriteString("\n]")
 	return sb.String()
 }
 
-// ExportChatMarkdown 导出聊天记录为 Markdown
 func (a *App) ExportChatMarkdown() string {
 	a.mu.Lock()
-	defer a.mu.Unlock()
-
+	sessionID := a.activeSessionID
+	msgs, _ := a.store.GetMessagesBySession(sessionID, 0)
 	roles := a.manager.ListRoles()
+	a.mu.Unlock()
+
 	roleMap := make(map[string]string)
 	for _, r := range roles {
 		roleMap[r.ID] = r.Name
@@ -287,10 +346,9 @@ func (a *App) ExportChatMarkdown() string {
 
 	var sb strings.Builder
 	sb.WriteString("# AI 群聊记录\n\n")
-	sb.WriteString(fmt.Sprintf("导出时间：%s\n\n", store.Now().Format("2006-01-02 15:04:05")))
-	sb.WriteString("---\n\n")
+	sb.WriteString(fmt.Sprintf("导出时间：%s\n\n---\n\n", store.Now().Format("2006-01-02 15:04:05")))
 
-	for _, msg := range a.chatHistory {
+	for _, msg := range msgs {
 		sender := "我"
 		if msg.RoleID != "user" {
 			if name, ok := roleMap[msg.RoleID]; ok {
@@ -299,27 +357,33 @@ func (a *App) ExportChatMarkdown() string {
 				sender = msg.RoleID
 			}
 		}
-
-		sb.WriteString(fmt.Sprintf("### %s\n*%s*\n\n%s\n\n---\n\n",
-			sender, msg.Timestamp.Format("15:04"), msg.Content))
+		sb.WriteString(fmt.Sprintf("### %s\n*%s*\n\n%s\n\n---\n\n", sender, msg.Timestamp.Format("15:04"), msg.Content))
 	}
 
 	return sb.String()
 }
 
-// getRecentHistory 获取最近的历史消息
-func (a *App) getRecentHistory(n int) []models.ChatMessage {
-	if n <= 0 || n > len(a.chatHistory) {
-		n = len(a.chatHistory)
+// ====== 统计 ======
+
+func (a *App) GetStats() map[string]interface{} {
+	a.mu.Lock()
+	sessionID := a.activeSessionID
+	msgs, _ := a.store.GetMessagesBySession(sessionID, 0)
+	a.mu.Unlock()
+
+	roleCount := make(map[string]int)
+	for _, msg := range msgs {
+		if msg.RoleID != "user" {
+			roleCount[msg.RoleID]++
+		}
 	}
-	start := len(a.chatHistory) - n
-	if start < 0 {
-		start = 0
+
+	return map[string]interface{}{
+		"totalMessages": len(msgs),
+		"roleStats":     roleCount,
 	}
-	return a.chatHistory[start:]
 }
 
-// escapeJSON 转义 JSON 字符串中的特殊字符
 func escapeJSON(s string) string {
 	s = strings.ReplaceAll(s, "\\", "\\\\")
 	s = strings.ReplaceAll(s, "\"", "\\\"")
@@ -327,26 +391,4 @@ func escapeJSON(s string) string {
 	s = strings.ReplaceAll(s, "\r", "\\r")
 	s = strings.ReplaceAll(s, "\t", "\\t")
 	return s
-}
-
-// GetStats 获取统计信息
-func (a *App) GetStats() map[string]interface{} {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-
-	roles := a.manager.ListRoles()
-	roleCount := make(map[string]int)
-	for _, msg := range a.chatHistory {
-		if msg.RoleID != "user" {
-			roleCount[msg.RoleID]++
-		}
-	}
-
-	stats := map[string]interface{}{
-		"totalMessages": len(a.chatHistory),
-		"totalRoles":    len(roles),
-		"roleStats":     roleCount,
-	}
-
-	return stats
 }

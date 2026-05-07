@@ -6,17 +6,21 @@ export function AddAIRole(arg1:models.AIRole):Promise<void>;
 
 export function ClearChat():Promise<void>;
 
+export function CreateSession(arg1:string,arg2:Array<string>):Promise<models.ChatSession>;
+
+export function DeleteSession(arg1:string):Promise<void>;
+
 export function ExportChatJSON():Promise<string>;
 
 export function ExportChatMarkdown():Promise<string>;
 
 export function GetAIRoles():Promise<Array<models.AIRole>>;
 
-export function GetGreeting():Promise<string>;
+export function GetActiveSessionID():Promise<string>;
 
 export function GetMessages(arg1:number):Promise<Array<models.ChatMessage>>;
 
-export function GetRoleMentions():Promise<Record<string, string>>;
+export function GetSessions():Promise<Array<models.ChatSession>>;
 
 export function GetStats():Promise<Record<string, any>>;
 
@@ -24,6 +28,10 @@ export function QueryAI(arg1:string):Promise<string>;
 
 export function RemoveAIRole(arg1:string):Promise<void>;
 
+export function RenameSession(arg1:string,arg2:string):Promise<void>;
+
 export function SendMessage(arg1:string):Promise<string>;
 
 export function StartDebate(arg1:string,arg2:Array<string>):Promise<Array<string>>;
+
+export function SwitchSession(arg1:string):Promise<void>;

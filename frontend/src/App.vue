@@ -2,51 +2,103 @@
   <div class="app-container">
     <!-- 侧边栏 -->
     <aside class="sidebar">
-      <div class="sidebar-header">
-        <h2>AI 角色</h2>
-        <el-button @click="showAddRoleDialog = true" circle>
-          <el-icon><Plus /></el-icon>
-        </el-button>
-      </div>
-
-      <div class="role-list">
-        <div
-          v-for="role in roles"
-          :key="role.id"
-          class="role-item"
-          :style="{ borderLeftColor: role.color || '#4361ee' }"
-        >
-          <div class="role-avatar" :style="{ backgroundColor: role.color || '#4361ee' }">
-            {{ role.name.charAt(0) }}
-          </div>
-          <div class="role-info">
-            <div class="role-name">{{ role.name }}</div>
-            <div class="role-desc">{{ role.description || role.model }}</div>
-          </div>
-          <el-button
-            size="small"
-            type="danger"
-            circle
-            @click="removeRole(role.id)"
-            class="role-delete"
-          >
-            <el-icon><Close /></el-icon>
-          </el-button>
+      <!-- 顶部 Tab -->
+      <div class="sidebar-tabs">
+        <div class="tab" :class="{ active: sidebarTab === 'sessions' }" @click="sidebarTab = 'sessions'">
+          <el-icon><ChatDotRound /></el-icon>
+          会话
+        </div>
+        <div class="tab" :class="{ active: sidebarTab === 'roles' }" @click="sidebarTab = 'roles'">
+          <el-icon><UserFilled /></el-icon>
+          角色
         </div>
       </div>
 
-      <div class="sidebar-footer">
-        <el-button @click="showDebateDialog = true" class="full-width">
-          <el-icon><ChatLineSquare /></el-icon>
-          启动辩论
-        </el-button>
+      <!-- 会话列表 -->
+      <div v-if="sidebarTab === 'sessions'" class="session-section">
+        <div class="section-header">
+          <span>我的对话</span>
+          <el-button @click="createNewSession" circle size="small">
+            <el-icon><Plus /></el-icon>
+          </el-button>
+        </div>
+        <div class="session-list">
+          <div
+            v-for="sess in sessions"
+            :key="sess.id"
+            class="session-item"
+            :class="{ active: activeSessionId === sess.id }"
+            @click="switchSession(sess.id)"
+          >
+            <div class="session-info">
+              <div class="session-name">{{ sess.name }}</div>
+              <div class="session-meta">{{ sess.messageCount }} 条消息</div>
+            </div>
+            <el-button
+              size="small"
+              type="danger"
+              circle
+              class="session-delete"
+              @click.stop="deleteSession(sess.id)"
+            >
+              <el-icon><Close /></el-icon>
+            </el-button>
+          </div>
+          <div v-if="sessions.length === 0" class="empty-hint">
+            点击 + 开始新对话
+          </div>
+        </div>
+      </div>
+
+      <!-- 角色列表 -->
+      <div v-if="sidebarTab === 'roles'" class="role-section">
+        <div class="section-header">
+          <span>AI 角色</span>
+          <el-button @click="showAddRoleDialog = true" circle size="small">
+            <el-icon><Plus /></el-icon>
+          </el-button>
+        </div>
+        <div class="role-list">
+          <div
+            v-for="role in roles"
+            :key="role.id"
+            class="role-item"
+            :style="{ borderLeftColor: role.color || '#4361ee' }"
+          >
+            <div class="role-avatar" :style="{ backgroundColor: role.color || '#4361ee' }">
+              {{ role.name.charAt(0) }}
+            </div>
+            <div class="role-info">
+              <div class="role-name">{{ role.name }}</div>
+              <div class="role-desc">{{ role.description || role.model }}</div>
+            </div>
+            <el-button
+              size="small"
+              type="danger"
+              circle
+              @click="removeRole(role.id)"
+              class="role-delete"
+            >
+              <el-icon><Close /></el-icon>
+            </el-button>
+          </div>
+          <div v-if="roles.length === 0" class="empty-hint">
+            点击 + 添加 AI 角色
+          </div>
+        </div>
+        <div class="sidebar-footer">
+          <el-button @click="showDebateDialog = true" class="full-width">
+            <el-icon><ChatLineSquare /></el-icon>
+            启动辩论
+          </el-button>
+        </div>
       </div>
     </aside>
 
     <!-- 主聊天区域 -->
     <main class="chat-area">
       <header class="chat-header">
-        <h1>AI 群聊助手</h1>
+        <h1>{{ activeSessionName || 'AI 群聊助手' }}</h1>
         <div class="header-actions">
           <el-dropdown @command="handleExport">
             <el-button>
@@ -92,10 +144,15 @@
           </div>
         </div>
 
-        <div v-if="messages.length === 0" class="empty-state">
+        <div v-if="messages.length === 0 && activeSessionId" class="empty-state">
           <el-icon :size="64" color="#666"><ChatDotRound /></el-icon>
           <p>开始与 AI 对话吧！</p>
           <p class="hint">使用 @角色名 来指定特定的 AI</p>
+        </div>
+
+        <div v-if="!activeSessionId" class="empty-state">
+          <el-icon :size="64" color="#666"><Notebook /></el-icon>
+          <p>选择一个会话或创建新对话</p>
         </div>
       </div>
 
@@ -124,10 +181,11 @@
           @input="handleInput"
           @keydown="handleKeydown"
           resize="none"
+          :disabled="!activeSessionId"
         />
         <div class="input-actions">
           <span class="hint-text">Ctrl+Enter 发送</span>
-          <el-button type="primary" @click="sendMessage" :disabled="!inputMessage.trim()">
+          <el-button type="primary" @click="sendMessage" :disabled="!inputMessage.trim() || !activeSessionId">
             <el-icon><Promotion /></el-icon>
             发送
           </el-button>
@@ -157,7 +215,7 @@
         <el-form-item label="API 端点">
           <el-select v-model="baseUrlPreset" placeholder="选择预设端点" style="width: 100%; margin-bottom: 8px" @change="handleBaseUrlPreset">
             <el-option label="官方默认" value="" />
-            <el-option label="One-APi / New-APi 中转" value="oneapi" />
+            <el-option label="One-API / New-API 中转" value="oneapi" />
             <el-option label="自定义中转" value="custom" />
           </el-select>
           <el-input v-model="newRole.baseUrl" :placeholder="baseUrlPlaceholder" />
@@ -176,6 +234,30 @@
       <template #footer>
         <el-button @click="showAddRoleDialog = false">取消</el-button>
         <el-button type="primary" @click="addRole" :loading="addingRole">添加</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 新建会话对话框 -->
+    <el-dialog v-model="showNewSessionDialog" title="新建对话" width="500px">
+      <el-form label-width="80px">
+        <el-form-item label="名称">
+          <el-input v-model="newSessionName" :placeholder="newSessionPlaceholder" />
+        </el-form-item>
+        <el-form-item label="包含角色">
+          <el-select v-model="newSessionRoles" multiple placeholder="选择参与此对话的 AI（可选）" style="width: 100%">
+            <el-option
+              v-for="role in roles"
+              :key="role.id"
+              :label="role.name"
+              :value="role.id"
+            />
+          </el-select>
+          <div class="endpoint-hint">可选，仅用于标记此对话涉及的角色</div>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="showNewSessionDialog = false">取消</el-button>
+        <el-button type="primary" @click="confirmNewSession">创建</el-button>
       </template>
     </el-dialog>
 
@@ -211,10 +293,6 @@
           <span class="stat-label">总消息数</span>
           <span class="stat-value">{{ stats.totalMessages || 0 }}</span>
         </div>
-        <div class="stat-item">
-          <span class="stat-label">AI 角色数</span>
-          <span class="stat-value">{{ stats.totalRoles || 0 }}</span>
-        </div>
         <div v-if="stats.roleStats" class="stat-breakdown">
           <h4>各角色发言数</h4>
           <div v-for="(count, roleId) in stats.roleStats" :key="roleId" class="stat-row">
@@ -232,18 +310,19 @@ import { ref, onMounted, nextTick, computed } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   Plus, Close, ChatLineSquare, Download, ArrowDown,
-  DataAnalysis, Delete, ChatDotRound, Promotion
+  DataAnalysis, Delete, ChatDotRound, Promotion,
+  UserFilled, Notebook
 } from '@element-plus/icons-vue'
 import MarkdownIt from 'markdown-it'
 import {
   GetAIRoles, AddAIRole, RemoveAIRole, SendMessage,
   GetMessages, ClearChat, StartDebate, ExportChatJSON,
-  ExportChatMarkdown, GetStats, GetRoleMentions, QueryAI
+  ExportChatMarkdown, GetStats, CreateSession, GetSessions,
+  DeleteSession, SwitchSession, GetActiveSessionID, QueryAI
 } from '../wailsjs/go/main/App'
 
 const md = new MarkdownIt()
 
-// 接口定义
 interface AIRole {
   id: string
   name: string
@@ -261,6 +340,7 @@ interface AIRole {
 
 interface ChatMessage {
   id: string
+  sessionId: string
   roleId: string
   content: string
   timestamp: string
@@ -268,20 +348,35 @@ interface ChatMessage {
   isStreaming?: boolean
 }
 
+interface ChatSession {
+  id: string
+  name: string
+  roleIds: string[]
+  createdAt: any
+  updatedAt: any
+  messageCount: number
+}
+
 // 状态
+const sidebarTab = ref('sessions')
 const roles = ref<AIRole[]>([])
+const sessions = ref<ChatSession[]>([])
+const activeSessionId = ref('')
 const messages = ref<ChatMessage[]>([])
 const inputMessage = ref('')
 const showAddRoleDialog = ref(false)
+const showNewSessionDialog = ref(false)
 const showDebateDialog = ref(false)
 const showStatsDialog = ref(false)
 const addingRole = ref(false)
+const newSessionName = ref('')
+const newSessionRoles = ref<string[]>([])
 const debateTopic = ref('')
 const debateRoles = ref<string[]>([])
 const stats = ref<Record<string, any>>({})
 const messagesContainer = ref<HTMLElement | null>(null)
 
-// @ 提及相关
+// @ 提及
 const showMentions = ref(false)
 const mentionOptions = ref<AIRole[]>([])
 const mentionIndex = ref(0)
@@ -289,33 +384,31 @@ const mentionStart = ref(0)
 
 // 新角色表单
 const newRole = ref<Omit<AIRole, 'id' | 'createdAt' | 'updatedAt'>>({
-  name: '',
-  avatar: '',
-  description: '',
-  provider: 'openai',
-  model: '',
-  apiKey: '',
-  baseUrl: '',
-  systemPrompt: '',
-  color: '#4361ee'
+  name: '', avatar: '', description: '', provider: 'openai',
+  model: '', apiKey: '', baseUrl: '', systemPrompt: '', color: '#4361ee'
 })
 
-// API 端点预设
 const baseUrlPreset = ref('')
 const baseUrlPlaceholder = computed(() => {
   switch (baseUrlPreset.value) {
-    case 'oneapi':
-      return '例如：https://your-api.com/v1'
-    case 'custom':
-      return '输入自定义 API 端点'
-    default:
-      return '留空使用官方默认端点'
+    case 'oneapi': return '例如：https://your-api.com/v1'
+    case 'custom': return '输入自定义 API 端点'
+    default: return '留空使用官方默认端点'
   }
 })
 const endpointHint = computed(() => {
   if (!newRole.value.baseUrl) return '留空将使用官方默认端点'
   if (baseUrlPreset.value === 'oneapi') return 'One-API/New-API 格式：https://地址/v1'
   return '自定义端点将用于发送 API 请求'
+})
+
+const newSessionPlaceholder = computed(() => {
+  return '例如：GPT 技术讨论、Claude 创意写作'
+})
+
+const activeSessionName = computed(() => {
+  const s = sessions.value.find(s => s.id === activeSessionId.value)
+  return s?.name || ''
 })
 
 // 方法
@@ -359,6 +452,7 @@ const scrollToBottom = () => {
   })
 }
 
+// 角色
 const addRole = async () => {
   if (!newRole.value.name || !newRole.value.apiKey) {
     ElMessage.warning('请填写名称和 API Key')
@@ -369,28 +463,13 @@ const addRole = async () => {
     await AddAIRole(newRole.value as any)
     ElMessage.success('角色添加成功')
     showAddRoleDialog.value = false
-    newRole.value = {
-      name: '', avatar: '', description: '', provider: 'openai',
-      model: '', apiKey: '', baseUrl: '', systemPrompt: '', color: '#4361ee'
-    }
+    newRole.value = { name: '', avatar: '', description: '', provider: 'openai', model: '', apiKey: '', baseUrl: '', systemPrompt: '', color: '#4361ee' }
+    baseUrlPreset.value = ''
     loadRoles()
   } catch (error) {
     ElMessage.error('添加失败：' + error)
   } finally {
     addingRole.value = false
-  }
-}
-
-const handleBaseUrlPreset = (val: string) => {
-  switch (val) {
-    case 'oneapi':
-      newRole.value.baseUrl = ''
-      break
-    case 'custom':
-      newRole.value.baseUrl = ''
-      break
-    default:
-      newRole.value.baseUrl = ''
   }
 }
 
@@ -405,105 +484,74 @@ const removeRole = async (id: string) => {
   }
 }
 
-const handleInput = () => {
-  const cursorPos = (document.querySelector('.el-textarea__inner') as HTMLTextAreaElement)?.selectionStart || 0
-  const text = inputMessage.value
-
-  // 查找 @ 符号
-  const atIndex = text.lastIndexOf('@', cursorPos - 1)
-  if (atIndex === -1) {
-    showMentions.value = false
-    return
-  }
-
-  // 检查 @ 后面是否已经有空格或其他字符（说明不是正在输入提及）
-  const afterAt = text.slice(atIndex + 1, cursorPos)
-  if (afterAt.includes(' ') || afterAt.includes('\n')) {
-    showMentions.value = false
-    return
-  }
-
-  const query = afterAt.toLowerCase()
-  mentionOptions.value = roles.value.filter(r => r.name.toLowerCase().includes(query))
-  mentionIndex.value = 0
-  mentionStart.value = atIndex
-  showMentions.value = mentionOptions.value.length > 0
+// 会话
+const createNewSession = () => {
+  newSessionName.value = ''
+  newSessionRoles.value = []
+  showNewSessionDialog.value = true
 }
 
-const handleKeydown = (e: KeyboardEvent) => {
-  if (!showMentions.value) return
-
-  if (e.key === 'ArrowDown') {
-    e.preventDefault()
-    mentionIndex.value = (mentionIndex.value + 1) % mentionOptions.value.length
-  } else if (e.key === 'ArrowUp') {
-    e.preventDefault()
-    mentionIndex.value = (mentionIndex.value - 1 + mentionOptions.value.length) % mentionOptions.value.length
-  } else if (e.key === 'Enter' && !e.ctrlKey) {
-    e.preventDefault()
-    selectMention(mentionOptions.value[mentionIndex.value])
-  } else if (e.key === 'Escape') {
-    showMentions.value = false
+const confirmNewSession = async () => {
+  try {
+    const sess = await CreateSession(newSessionName.value, newSessionRoles.value)
+    ElMessage.success('对话已创建')
+    showNewSessionDialog.value = false
+    loadSessions()
+    activeSessionId.value = sess.id
+    loadMessages()
+  } catch (error) {
+    ElMessage.error('创建失败：' + error)
   }
 }
 
-const selectMention = (role: AIRole) => {
-  const text = inputMessage.value
-  const before = text.slice(0, mentionStart.value)
-  const after = text.slice((document.querySelector('.el-textarea__inner') as HTMLTextAreaElement)?.selectionStart || mentionStart.value + 1)
-  inputMessage.value = before + '@' + role.name + ' ' + after
-  showMentions.value = false
+const switchSession = async (id: string) => {
+  if (id === activeSessionId.value) return
+  activeSessionId.value = id
+  await SwitchSession(id)
+  loadMessages()
+}
 
-  nextTick(() => {
-    const textarea = document.querySelector('.el-textarea__inner') as HTMLTextAreaElement
-    if (textarea) {
-      const pos = before.length + role.name.length + 2
-      textarea.setSelectionRange(pos, pos)
-      textarea.focus()
+const deleteSession = async (id: string) => {
+  try {
+    await ElMessageBox.confirm('确定删除此对话及其所有消息吗？', '确认', { type: 'warning' })
+    await DeleteSession(id)
+    ElMessage.success('对话已删除')
+    if (activeSessionId.value === id) {
+      activeSessionId.value = ''
     }
-  })
+    loadSessions()
+  } catch (error: any) {
+    if (error !== 'cancel') ElMessage.error('删除失败：' + error)
+  }
 }
 
+// 消息
 const sendMessage = async () => {
   const content = inputMessage.value.trim()
-  if (!content) return
+  if (!content || !activeSessionId.value) return
 
   inputMessage.value = ''
   showMentions.value = false
 
-  // 添加用户消息
   const userMsg: ChatMessage = {
-    id: Date.now().toString(),
-    roleId: 'user',
-    content,
-    timestamp: new Date().toISOString(),
-    mentions: []
+    id: Date.now().toString(), sessionId: activeSessionId.value,
+    roleId: 'user', content, timestamp: new Date().toISOString(), mentions: []
   }
   messages.value.push(userMsg)
   scrollToBottom()
 
-  // 发送到后端并获取被提及的角色
   try {
     const mentionedRoleIds = await SendMessage(content)
     if (!mentionedRoleIds) return
 
-    const roleIds = mentionedRoleIds.split(',').filter(Boolean)
-
-    // 为每个被提及的角色创建占位消息并获取回复
-    for (const roleId of roleIds) {
+    for (const roleId of mentionedRoleIds.split(',').filter(Boolean)) {
       const aiMsgId = (Date.now() + Math.random()).toString()
-      const aiMsg: ChatMessage = {
-        id: aiMsgId,
-        roleId,
-        content: '_正在思考..._',
-        timestamp: new Date().toISOString(),
-        mentions: [],
-        isStreaming: true
-      }
-      messages.value.push(aiMsg)
+      messages.value.push({
+        id: aiMsgId, sessionId: activeSessionId.value, roleId,
+        content: '_正在思考..._', timestamp: new Date().toISOString(), mentions: [], isStreaming: true
+      })
       scrollToBottom()
 
-      // 获取 AI 回复
       try {
         const reply = await QueryAI(roleId)
         const idx = messages.value.findIndex(m => m.id === aiMsgId)
@@ -512,6 +560,8 @@ const sendMessage = async () => {
           messages.value[idx].isStreaming = false
         }
         scrollToBottom()
+        // 刷新会话列表更新消息数
+        loadSessions()
       } catch (error) {
         const idx = messages.value.findIndex(m => m.id === aiMsgId)
         if (idx !== -1) {
@@ -525,68 +575,50 @@ const sendMessage = async () => {
   }
 }
 
+// 辩论
 const startDebate = async () => {
   if (debateRoles.value.length < 2) {
     ElMessage.warning('至少选择 2 个角色参与辩论')
     return
   }
-
   showDebateDialog.value = false
 
-  // 添加辩论主题消息
   messages.value.push({
-    id: Date.now().toString(),
-    roleId: 'user',
-    content: `【辩论】${debateTopic.value}`,
-    timestamp: new Date().toISOString(),
-    mentions: debateRoles.value
+    id: Date.now().toString(), sessionId: activeSessionId.value,
+    roleId: 'user', content: `【辩论】${debateTopic.value}`,
+    timestamp: new Date().toISOString(), mentions: debateRoles.value
   })
   scrollToBottom()
 
   try {
     const replies = await StartDebate(debateTopic.value, debateRoles.value)
     if (!replies) return
-
     for (let i = 0; i < debateRoles.value.length; i++) {
       messages.value.push({
-        id: (Date.now() + i).toString(),
-        roleId: debateRoles.value[i],
-        content: replies[i] || '（暂无回复）',
-        timestamp: new Date().toISOString(),
-        mentions: []
+        id: (Date.now() + i).toString(), sessionId: activeSessionId.value,
+        roleId: debateRoles.value[i], content: replies[i] || '（暂无回复）',
+        timestamp: new Date().toISOString(), mentions: []
       })
     }
     scrollToBottom()
+    loadSessions()
   } catch (error) {
     ElMessage.error('辩论启动失败：' + error)
   }
-
   debateTopic.value = ''
   debateRoles.value = []
 }
 
+// 导出
 const handleExport = async (command: string) => {
   try {
-    let content: string
-    let filename: string
-    let mimeType: string
-
-    if (command === 'json') {
-      content = await ExportChatJSON()
-      filename = `chat-export-${Date.now()}.json`
-      mimeType = 'application/json'
-    } else {
-      content = await ExportChatMarkdown()
-      filename = `chat-export-${Date.now()}.md`
-      mimeType = 'text/markdown'
-    }
-
+    const content = command === 'json' ? await ExportChatJSON() : await ExportChatMarkdown()
+    const filename = `chat-export-${Date.now()}.${command === 'json' ? 'json' : 'md'}`
+    const mimeType = command === 'json' ? 'application/json' : 'text/markdown'
     const blob = new Blob([content], { type: mimeType })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
-    a.href = url
-    a.download = filename
-    a.click()
+    a.href = url; a.download = filename; a.click()
     URL.revokeObjectURL(url)
     ElMessage.success('导出成功')
   } catch (error) {
@@ -605,35 +637,87 @@ const showStats = async () => {
 
 const clearChat = async () => {
   try {
-    await ElMessageBox.confirm('确定清空所有聊天记录吗？', '确认', { type: 'warning' })
+    await ElMessageBox.confirm('确定清空当前对话的所有消息吗？', '确认', { type: 'warning' })
     await ClearChat()
     messages.value = []
     ElMessage.success('已清空')
+    loadSessions()
   } catch (error: any) {
     if (error !== 'cancel') ElMessage.error('清空失败：' + error)
   }
 }
 
+// @ 提及
+const handleInput = () => {
+  const cursorPos = (document.querySelector('.el-textarea__inner') as HTMLTextAreaElement)?.selectionStart || 0
+  const text = inputMessage.value
+  const atIndex = text.lastIndexOf('@', cursorPos - 1)
+  if (atIndex === -1) { showMentions.value = false; return }
+  const afterAt = text.slice(atIndex + 1, cursorPos)
+  if (afterAt.includes(' ') || afterAt.includes('\n')) { showMentions.value = false; return }
+  mentionOptions.value = roles.value.filter(r => r.name.toLowerCase().includes(afterAt.toLowerCase()))
+  mentionIndex.value = 0; mentionStart.value = atIndex
+  showMentions.value = mentionOptions.value.length > 0
+}
+
+const handleKeydown = (e: KeyboardEvent) => {
+  if (!showMentions.value) return
+  if (e.key === 'ArrowDown') { e.preventDefault(); mentionIndex.value = (mentionIndex.value + 1) % mentionOptions.value.length }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); mentionIndex.value = (mentionIndex.value - 1 + mentionOptions.value.length) % mentionOptions.value.length }
+  else if (e.key === 'Enter' && !e.ctrlKey) { e.preventDefault(); selectMention(mentionOptions.value[mentionIndex.value]) }
+  else if (e.key === 'Escape') { showMentions.value = false }
+}
+
+const selectMention = (role: AIRole) => {
+  const text = inputMessage.value
+  const sel = (document.querySelector('.el-textarea__inner') as HTMLTextAreaElement)?.selectionStart || mentionStart.value + 1
+  const before = text.slice(0, mentionStart.value)
+  const after = text.slice(sel)
+  inputMessage.value = before + '@' + role.name + ' ' + after
+  showMentions.value = false
+  nextTick(() => {
+    const ta = document.querySelector('.el-textarea__inner') as HTMLTextAreaElement
+    if (ta) { const pos = before.length + role.name.length + 2; ta.setSelectionRange(pos, pos); ta.focus() }
+  })
+}
+
+const handleBaseUrlPreset = (val: string) => {
+  newRole.value.baseUrl = ''
+}
+
+// 加载
 const loadRoles = async () => {
-  try {
-    roles.value = await GetAIRoles()
-  } catch (error) {
-    console.error('加载角色失败：', error)
-  }
+  try { roles.value = await GetAIRoles() } catch (error) { console.error('加载角色失败：', error) }
+}
+
+const loadSessions = async () => {
+  try { sessions.value = await GetSessions() } catch (error) { console.error('加载会话失败：', error) }
 }
 
 const loadMessages = async () => {
   try {
-    messages.value = await GetMessages(100)
+    messages.value = await GetMessages(200)
     scrollToBottom()
-  } catch (error) {
-    console.error('加载消息失败：', error)
-  }
+  } catch (error) { console.error('加载消息失败：', error) }
 }
 
-onMounted(() => {
-  loadRoles()
-  loadMessages()
+const loadActiveSession = async () => {
+  try {
+    const id = await GetActiveSessionID()
+    if (id) activeSessionId.value = id
+  } catch {}
+}
+
+onMounted(async () => {
+  await loadRoles()
+  await loadSessions()
+  await loadActiveSession()
+  if (activeSessionId.value) {
+    await loadMessages()
+  } else if (sessions.value.length > 0) {
+    activeSessionId.value = sessions.value[0].id
+    await loadMessages()
+  }
 })
 </script>
 
@@ -652,30 +736,110 @@ onMounted(() => {
   flex-direction: column;
 }
 
-.sidebar-header {
-  padding: 20px;
+.sidebar-tabs {
+  display: flex;
   border-bottom: 1px solid var(--border-color);
+}
+
+.tab {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 14px 0;
+  cursor: pointer;
+  color: var(--text-secondary);
+  font-size: 14px;
+  transition: all 0.2s;
+  border-bottom: 2px solid transparent;
+}
+
+.tab:hover {
+  color: var(--text-primary);
+  background-color: rgba(255,255,255,0.05);
+}
+
+.tab.active {
+  color: var(--accent-color);
+  border-bottom-color: var(--accent-color);
+}
+
+.session-section, .role-section {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.section-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-}
-
-.sidebar-header h2 {
-  font-size: 18px;
+  padding: 15px;
+  border-bottom: 1px solid var(--border-color);
   font-weight: 600;
+  font-size: 14px;
 }
 
-.role-list {
+.session-list, .role-list {
   flex: 1;
   overflow-y: auto;
   padding: 10px;
+}
+
+.session-item {
+  display: flex;
+  align-items: center;
+  padding: 12px;
+  margin-bottom: 6px;
+  background-color: var(--bg-tertiary);
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.session-item:hover {
+  background-color: rgba(67, 97, 238, 0.15);
+}
+
+.session-item:hover .session-delete {
+  opacity: 1;
+}
+
+.session-item.active {
+  background-color: rgba(67, 97, 238, 0.25);
+  border: 1px solid var(--accent-color);
+}
+
+.session-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.session-name {
+  font-weight: 500;
+  margin-bottom: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.session-meta {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.session-delete {
+  opacity: 0;
+  transition: opacity 0.2s;
 }
 
 .role-item {
   display: flex;
   align-items: center;
   padding: 12px;
-  margin-bottom: 8px;
+  margin-bottom: 6px;
   background-color: var(--bg-tertiary);
   border-radius: 8px;
   border-left: 3px solid var(--accent-color);
@@ -734,6 +898,14 @@ onMounted(() => {
 
 .full-width {
   width: 100%;
+}
+
+.empty-hint {
+  text-align: center;
+  color: var(--text-secondary);
+  font-size: 13px;
+  padding: 30px 0;
+  opacity: 0.6;
 }
 
 .chat-area {
@@ -840,15 +1012,8 @@ onMounted(() => {
   font-size: 14px;
 }
 
-.message-content :deep(p) {
-  margin: 8px 0;
-}
-
-.message-content :deep(ul), .message-content :deep(ol) {
-  padding-left: 20px;
-  margin: 8px 0;
-}
-
+.message-content :deep(p) { margin: 8px 0; }
+.message-content :deep(ul), .message-content :deep(ol) { padding-left: 20px; margin: 8px 0; }
 .message-content :deep(blockquote) {
   border-left: 3px solid var(--accent-color);
   padding-left: 12px;
@@ -928,21 +1093,17 @@ onMounted(() => {
   margin-top: 10px;
 }
 
-.hint-text {
+.hint-text, .endpoint-hint {
   font-size: 12px;
   color: var(--text-secondary);
 }
 
 .endpoint-hint {
-  font-size: 12px;
-  color: var(--text-secondary);
   margin-top: 4px;
   opacity: 0.8;
 }
 
-.stats-content {
-  padding: 10px 0;
-}
+.stats-content { padding: 10px 0; }
 
 .stat-item {
   display: flex;
@@ -951,23 +1112,11 @@ onMounted(() => {
   border-bottom: 1px solid var(--border-color);
 }
 
-.stat-label {
-  color: var(--text-secondary);
-}
+.stat-label { color: var(--text-secondary); }
+.stat-value { font-weight: 600; color: var(--accent-color); }
 
-.stat-value {
-  font-weight: 600;
-  color: var(--accent-color);
-}
-
-.stat-breakdown {
-  margin-top: 15px;
-}
-
-.stat-breakdown h4 {
-  margin-bottom: 10px;
-  color: var(--text-primary);
-}
+.stat-breakdown { margin-top: 15px; }
+.stat-breakdown h4 { margin-bottom: 10px; color: var(--text-primary); }
 
 .stat-row {
   display: flex;
