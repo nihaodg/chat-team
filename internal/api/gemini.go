@@ -1,122 +1,253 @@
 package api
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"aichat/internal/models"
 )
 
 // GeminiClient Google Gemini API 客户端
 type GeminiClient struct {
-	baseURL string
-	apiKey  string
-	client  *http.Client
+	apiKey     string
+	model      string
+	httpClient *http.Client
+}
+
+// GeminiRequest Gemini 请求
+type GeminiRequest struct {
+	Contents         []GeminiContent    `json:"contents"`
+	SystemInstruction *GeminiSystemInst `json:"systemInstruction,omitempty"`
+	GenerationConfig *GeminiConfig      `json:"generationConfig,omitempty"`
+}
+
+// GeminiContent 内容
+type GeminiContent struct {
+	Role  string        `json:"role"`
+	Parts []GeminiPart  `json:"parts"`
+}
+
+// GeminiPart 内容部分
+type GeminiPart struct {
+	Text string `json:"text"`
+}
+
+// GeminiSystemInst 系统指令
+type GeminiSystemInst struct {
+	Parts []GeminiPart `json:"parts"`
+}
+
+// GeminiConfig 生成配置
+type GeminiConfig struct {
+	Temperature  float64 `json:"temperature"`
+	MaxOutputTokens int  `json:"maxOutputTokens"`
+}
+
+// GeminiResponse Gemini 响应
+type GeminiResponse struct {
+	Candidates []struct {
+		Content struct {
+			Parts []struct {
+				Text string `json:"text"`
+			} `json:"parts"`
+			Role string `json:"role"`
+		} `json:"content"`
+		FinishReason string `json:"finishReason"`
+	} `json:"candidates"`
+	UsageMetadata struct {
+		PromptTokenCount     int `json:"promptTokenCount"`
+		CandidatesTokenCount int `json:"candidatesTokenCount"`
+		TotalTokenCount      int `json:"totalTokenCount"`
+	} `json:"usageMetadata"`
+}
+
+// GeminiStreamResponse 流式响应
+type GeminiStreamResponse struct {
+	Candidates []struct {
+		Content struct {
+			Parts []struct {
+				Text string `json:"text"`
+			} `json:"parts"`
+			Role string `json:"role"`
+		} `json:"content"`
+		FinishReason string `json:"finishReason"`
+	} `json:"candidates"`
+	UsageMetadata struct {
+		PromptTokenCount     int `json:"promptTokenCount"`
+		CandidatesTokenCount int `json:"candidatesTokenCount"`
+	} `json:"usageMetadata"`
+}
+
+// GeminiError Gemini 错误
+type GeminiError struct {
+	Error struct {
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+		Status  string `json:"status"`
+	} `json:"error"`
 }
 
 // NewGeminiClient 创建 Gemini 客户端
 func NewGeminiClient(role *models.AIRole) (*GeminiClient, error) {
 	return &GeminiClient{
-		baseURL: "https://generativelanguage.googleapis.com/v1beta",
-		apiKey:  role.APIKey,
-		client:  &http.Client{},
+		apiKey:     role.APIKey,
+		model:      role.Model,
+		httpClient: &http.Client{Timeout: 120 * time.Second},
 	}, nil
 }
 
 // Chat 发送聊天请求
 func (c *GeminiClient) Chat(ctx context.Context, messages []models.ChatMessage, role *models.AIRole) (string, error) {
-	url := fmt.Sprintf("%s/models/%s:generateContent?key=%s", c.baseURL, role.Model, c.apiKey)
-	body := c.buildRequestBody(messages, role)
+	reqBody := GeminiRequest{
+		Contents: c.buildContents(messages),
+		GenerationConfig: &GeminiConfig{
+			Temperature:     0.7,
+			MaxOutputTokens: 4096,
+		},
+	}
 
-	req, err := http.NewRequestWithContext(ctx, "POST", url, strings.NewReader(body))
+	if role.SystemPrompt != "" {
+		reqBody.SystemInstruction = &GeminiSystemInst{
+			Parts: []GeminiPart{{Text: role.SystemPrompt}},
+		}
+	}
+
+	jsonData, err := json.Marshal(reqBody)
+	if err != nil {
+		return "", fmt.Errorf("failed to marshal request: %w", err)
+	}
+
+	url := fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s", c.model, c.apiKey)
+
+	req, err := http.NewRequestWithContext(ctx, "POST", url, strings.NewReader(string(jsonData)))
 	if err != nil {
 		return "", fmt.Errorf("failed to create request: %w", err)
 	}
 
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := c.client.Do(req)
+	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("failed to send request: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		respBody, _ := io.ReadAll(resp.Body)
-		return "", fmt.Errorf("API error: %s - %s", resp.Status, string(respBody))
+		return c.handleError(resp)
 	}
 
-	respBody, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", fmt.Errorf("failed to read response: %w", err)
+	var geminiResp GeminiResponse
+	if err := json.NewDecoder(resp.Body).Decode(&geminiResp); err != nil {
+		return "", fmt.Errorf("failed to decode response: %w", err)
 	}
 
-	return c.parseResponse(string(respBody))
+	if len(geminiResp.Candidates) == 0 || len(geminiResp.Candidates[0].Content.Parts) == 0 {
+		return "", fmt.Errorf("no content in response")
+	}
+
+	return geminiResp.Candidates[0].Content.Parts[0].Text, nil
 }
 
 // ChatStream 流式聊天
 func (c *GeminiClient) ChatStream(ctx context.Context, messages []models.ChatMessage, role *models.AIRole, callback func(chunk string)) error {
-	url := fmt.Sprintf("%s/models/%s:streamGenerateContent?key=%s", c.baseURL, role.Model, c.apiKey)
-	body := c.buildRequestBody(messages, role)
+	reqBody := GeminiRequest{
+		Contents: c.buildContents(messages),
+		GenerationConfig: &GeminiConfig{
+			Temperature:     0.7,
+			MaxOutputTokens: 4096,
+		},
+	}
 
-	req, err := http.NewRequestWithContext(ctx, "POST", url, strings.NewReader(body))
+	if role.SystemPrompt != "" {
+		reqBody.SystemInstruction = &GeminiSystemInst{
+			Parts: []GeminiPart{{Text: role.SystemPrompt}},
+		}
+	}
+
+	jsonData, err := json.Marshal(reqBody)
+	if err != nil {
+		return fmt.Errorf("failed to marshal request: %w", err)
+	}
+
+	url := fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models/%s:streamGenerateContent?alt=sse&key=%s", c.model, c.apiKey)
+
+	req, err := http.NewRequestWithContext(ctx, "POST", url, strings.NewReader(string(jsonData)))
 	if err != nil {
 		return fmt.Errorf("failed to create request: %w", err)
 	}
 
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := c.client.Do(req)
+	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("failed to send request: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		respBody, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("API error: %s - %s", resp.Status, string(respBody))
+		_, _ = c.handleError(resp)
+		return fmt.Errorf("API returned non-200 status")
 	}
 
-	reader := resp.Body
-	buffer := make([]byte, 1024)
-	for {
-		n, err := reader.Read(buffer)
-		if n > 0 {
-			chunk := string(buffer[:n])
-			c.processStreamChunk(chunk, callback)
+	return c.readStream(resp.Body, callback)
+}
+
+// buildContents 构建内容列表
+func (c *GeminiClient) buildContents(history []models.ChatMessage) []GeminiContent {
+	contents := make([]GeminiContent, 0, len(history))
+	for _, m := range history {
+		role := "user"
+		if m.RoleID != "user" && m.RoleID != "" {
+			role = "model"
 		}
-		if err != nil {
-			if err == io.EOF {
-				break
+		contents = append(contents, GeminiContent{
+			Role:  role,
+			Parts: []GeminiPart{{Text: m.Content}},
+		})
+	}
+	return contents
+}
+
+// readStream 读取 SSE 流
+func (c *GeminiClient) readStream(body io.ReadCloser, callback func(chunk string)) error {
+	scanner := bufio.NewScanner(body)
+	scanner.Split(bufio.ScanLines)
+
+	for scanner.Scan() {
+		line := scanner.Text()
+		if !strings.HasPrefix(line, "data: ") {
+			continue
+		}
+
+		data := strings.TrimPrefix(line, "data: ")
+		var resp GeminiStreamResponse
+		if err := json.Unmarshal([]byte(data), &resp); err != nil {
+			continue
+		}
+
+		if len(resp.Candidates) > 0 && len(resp.Candidates[0].Content.Parts) > 0 {
+			text := resp.Candidates[0].Content.Parts[0].Text
+			if text != "" {
+				callback(text)
 			}
-			return fmt.Errorf("stream read error: %w", err)
 		}
 	}
 
-	return nil
+	return scanner.Err()
 }
 
-// buildRequestBody 构建请求体
-func (c *GeminiClient) buildRequestBody(messages []models.ChatMessage, role *models.AIRole) string {
-	contentsJSON := `[{"role": "user", "parts": [{"text": "Hello"}]}]`
-	return fmt.Sprintf(`{
-		"contents": %s,
-		"systemInstruction": {"role": "system", "parts": [{"text": "%s"}]}
-	}`, contentsJSON, role.SystemPrompt)
-}
-
-// parseResponse 解析响应
-func (c *GeminiClient) parseResponse(respBody string) (string, error) {
-	return "Gemini 回复（需要完整 JSON 解析）", nil
-}
-
-// processStreamChunk 处理流式数据块
-func (c *GeminiClient) processStreamChunk(chunk string, callback func(string)) {
-	// Gemini 流式响应格式解析
-	if chunk != "" {
-		callback(chunk)
+// handleError 处理错误响应
+func (c *GeminiClient) handleError(resp *http.Response) (string, error) {
+	body, _ := io.ReadAll(resp.Body)
+	var errResp GeminiError
+	if err := json.Unmarshal(body, &errResp); err == nil && errResp.Error.Message != "" {
+		return "", fmt.Errorf("API error: %s (code: %d)", errResp.Error.Message, errResp.Error.Code)
 	}
+	return "", fmt.Errorf("API error: %s - %s", resp.Status, string(body))
 }

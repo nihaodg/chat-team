@@ -4,18 +4,26 @@ import {models} from '../models';
 
 export function AddAIRole(arg1:models.AIRole):Promise<void>;
 
+export function ClearChat():Promise<void>;
+
+export function ExportChatJSON():Promise<string>;
+
+export function ExportChatMarkdown():Promise<string>;
+
 export function GetAIRoles():Promise<Array<models.AIRole>>;
 
 export function GetGreeting():Promise<string>;
 
 export function GetMessages(arg1:number):Promise<Array<models.ChatMessage>>;
 
-export function QueryAI(arg1:string,arg2:string,arg3:Array<models.ChatMessage>):Promise<string>;
+export function GetRoleMentions():Promise<Record<string, string>>;
 
-export function QueryAIStream(arg1:string,arg2:string,arg3:Array<models.ChatMessage>,arg4:any):Promise<void>;
+export function GetStats():Promise<Record<string, any>>;
+
+export function QueryAI(arg1:string):Promise<string>;
 
 export function RemoveAIRole(arg1:string):Promise<void>;
 
-export function SaveMessage(arg1:models.ChatMessage):Promise<void>;
+export function SendMessage(arg1:string):Promise<string>;
 
-export function SendMessage(arg1:string):Promise<Array<models.AIRole>>;
+export function StartDebate(arg1:string,arg2:Array<string>):Promise<Array<string>>;

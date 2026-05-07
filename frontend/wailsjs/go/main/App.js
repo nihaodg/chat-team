@@ -6,6 +6,18 @@ export function AddAIRole(arg1) {
   return window['go']['main']['App']['AddAIRole'](arg1);
 }
 
+export function ClearChat() {
+  return window['go']['main']['App']['ClearChat']();
+}
+
+export function ExportChatJSON() {
+  return window['go']['main']['App']['ExportChatJSON']();
+}
+
+export function ExportChatMarkdown() {
+  return window['go']['main']['App']['ExportChatMarkdown']();
+}
+
 export function GetAIRoles() {
   return window['go']['main']['App']['GetAIRoles']();
 }
@@ -18,22 +30,26 @@ export function GetMessages(arg1) {
   return window['go']['main']['App']['GetMessages'](arg1);
 }
 
-export function QueryAI(arg1, arg2, arg3) {
-  return window['go']['main']['App']['QueryAI'](arg1, arg2, arg3);
+export function GetRoleMentions() {
+  return window['go']['main']['App']['GetRoleMentions']();
 }
 
-export function QueryAIStream(arg1, arg2, arg3, arg4) {
-  return window['go']['main']['App']['QueryAIStream'](arg1, arg2, arg3, arg4);
+export function GetStats() {
+  return window['go']['main']['App']['GetStats']();
+}
+
+export function QueryAI(arg1) {
+  return window['go']['main']['App']['QueryAI'](arg1);
 }
 
 export function RemoveAIRole(arg1) {
   return window['go']['main']['App']['RemoveAIRole'](arg1);
 }
 
-export function SaveMessage(arg1) {
-  return window['go']['main']['App']['SaveMessage'](arg1);
-}
-
 export function SendMessage(arg1) {
   return window['go']['main']['App']['SendMessage'](arg1);
+}
+
+export function StartDebate(arg1, arg2) {
+  return window['go']['main']['App']['StartDebate'](arg1, arg2);
 }

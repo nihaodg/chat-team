@@ -2,7 +2,9 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"aichat/internal/models"
@@ -56,11 +58,6 @@ func initTables(db *sql.DB) error {
 			session_id TEXT,
 			FOREIGN KEY (role_id) REFERENCES ai_roles(id)
 		)`,
-		`CREATE TABLE IF NOT EXISTS chat_sessions (
-			id TEXT PRIMARY KEY,
-			name TEXT NOT NULL,
-			created_at DATETIME NOT NULL
-		)`,
 	}
 
 	for _, q := range queries {
@@ -74,7 +71,13 @@ func initTables(db *sql.DB) error {
 
 // SaveAIRole 保存 AI 角色
 func (s *Store) SaveAIRole(role *models.AIRole) error {
-	query := `INSERT OR REPLACE INTO ai_roles 
+	now := time.Now()
+	if role.CreatedAt.IsZero() {
+		role.CreatedAt = now
+	}
+	role.UpdatedAt = now
+
+	query := `INSERT OR REPLACE INTO ai_roles
 		(id, name, avatar, description, provider, model, api_key, base_url, system_prompt, color, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
@@ -86,9 +89,15 @@ func (s *Store) SaveAIRole(role *models.AIRole) error {
 	return err
 }
 
+// DeleteAIRole 删除 AI 角色
+func (s *Store) DeleteAIRole(id string) error {
+	_, err := s.db.Exec("DELETE FROM ai_roles WHERE id = ?", id)
+	return err
+}
+
 // GetAIRoles 获取所有 AI 角色
 func (s *Store) GetAIRoles() ([]*models.AIRole, error) {
-	query := `SELECT id, name, avatar, description, provider, model, api_key, base_url, system_prompt, color, created_at, updated_at 
+	query := `SELECT id, name, avatar, description, provider, model, api_key, base_url, system_prompt, color, created_at, updated_at
 		FROM ai_roles`
 
 	rows, err := s.db.Query(query)
@@ -116,14 +125,20 @@ func (s *Store) GetAIRoles() ([]*models.AIRole, error) {
 
 // SaveMessage 保存聊天消息
 func (s *Store) SaveMessage(msg *models.ChatMessage) error {
-	query := `INSERT INTO chat_messages (id, role_id, content, timestamp, mentions) VALUES (?, ?, ?, ?, ?)`
-	_, err := s.db.Exec(query, msg.ID, msg.RoleID, msg.Content, msg.Timestamp, "")
+	mentionsJSON := ""
+	if len(msg.Mentions) > 0 {
+		data, _ := json.Marshal(msg.Mentions)
+		mentionsJSON = string(data)
+	}
+
+	query := `INSERT OR REPLACE INTO chat_messages (id, role_id, content, timestamp, mentions) VALUES (?, ?, ?, ?, ?)`
+	_, err := s.db.Exec(query, msg.ID, msg.RoleID, msg.Content, msg.Timestamp, mentionsJSON)
 	return err
 }
 
 // GetMessages 获取聊天消息
-func (s *Store) GetMessages(limit int) ([]*models.ChatMessage, error) {
-	query := `SELECT id, role_id, content, timestamp FROM chat_messages ORDER BY timestamp DESC LIMIT ?`
+func (s *Store) GetMessages(limit int) ([]models.ChatMessage, error) {
+	query := `SELECT id, role_id, content, timestamp, mentions FROM chat_messages ORDER BY timestamp ASC LIMIT ?`
 
 	rows, err := s.db.Query(query, limit)
 	if err != nil {
@@ -131,22 +146,27 @@ func (s *Store) GetMessages(limit int) ([]*models.ChatMessage, error) {
 	}
 	defer rows.Close()
 
-	var messages []*models.ChatMessage
+	var messages []models.ChatMessage
 	for rows.Next() {
 		var msg models.ChatMessage
-		err := rows.Scan(&msg.ID, &msg.RoleID, &msg.Content, &msg.Timestamp)
+		var mentionsJSON sql.NullString
+		err := rows.Scan(&msg.ID, &msg.RoleID, &msg.Content, &msg.Timestamp, &mentionsJSON)
 		if err != nil {
 			return nil, err
 		}
-		messages = append(messages, &msg)
-	}
-
-	// 反转顺序（最新的在最后）
-	for i, j := 0, len(messages)-1; i < j; i, j = i+1, j-1 {
-		messages[i], messages[j] = messages[j], messages[i]
+		if mentionsJSON.Valid {
+			json.Unmarshal([]byte(mentionsJSON.String), &msg.Mentions)
+		}
+		messages = append(messages, msg)
 	}
 
 	return messages, nil
+}
+
+// ClearMessages 清空所有消息
+func (s *Store) ClearMessages() error {
+	_, err := s.db.Exec("DELETE FROM chat_messages")
+	return err
 }
 
 // Close 关闭数据库连接
@@ -157,4 +177,17 @@ func (s *Store) Close() error {
 // GenerateID 生成唯一 ID
 func GenerateID() string {
 	return fmt.Sprintf("%d", time.Now().UnixNano())
+}
+
+// Now 返回当前时间
+func Now() time.Time {
+	return time.Now()
+}
+
+// FormatMentions 格式化提及列表
+func FormatMentions(mentions []string) string {
+	if len(mentions) == 0 {
+		return ""
+	}
+	return "@" + strings.Join(mentions, " @")
 }
