@@ -155,10 +155,16 @@
           <el-input v-model="newRole.model" placeholder="gpt-4, claude-3-opus, gemini-pro" />
         </el-form-item>
         <el-form-item label="API 端点">
-          <el-input v-model="newRole.baseUrl" placeholder="留空使用默认端点" />
+          <el-select v-model="baseUrlPreset" placeholder="选择预设端点" style="width: 100%; margin-bottom: 8px" @change="handleBaseUrlPreset">
+            <el-option label="官方默认" value="" />
+            <el-option label="One-APi / New-APi 中转" value="oneapi" />
+            <el-option label="自定义中转" value="custom" />
+          </el-select>
+          <el-input v-model="newRole.baseUrl" :placeholder="baseUrlPlaceholder" />
+          <div class="endpoint-hint">{{ endpointHint }}</div>
         </el-form-item>
         <el-form-item label="API Key">
-          <el-input v-model="newRole.apiKey" type="password" show-password />
+          <el-input v-model="newRole.apiKey" type="password" show-password placeholder="中转站分配的 Key" />
         </el-form-item>
         <el-form-item label="系统提示">
           <el-input v-model="newRole.systemPrompt" type="textarea" :rows="3" placeholder="系统提示词" />
@@ -294,6 +300,24 @@ const newRole = ref<Omit<AIRole, 'id' | 'createdAt' | 'updatedAt'>>({
   color: '#4361ee'
 })
 
+// API 端点预设
+const baseUrlPreset = ref('')
+const baseUrlPlaceholder = computed(() => {
+  switch (baseUrlPreset.value) {
+    case 'oneapi':
+      return '例如：https://your-api.com/v1'
+    case 'custom':
+      return '输入自定义 API 端点'
+    default:
+      return '留空使用官方默认端点'
+  }
+})
+const endpointHint = computed(() => {
+  if (!newRole.value.baseUrl) return '留空将使用官方默认端点'
+  if (baseUrlPreset.value === 'oneapi') return 'One-API/New-API 格式：https://地址/v1'
+  return '自定义端点将用于发送 API 请求'
+})
+
 // 方法
 const getSenderName = (roleId: string): string => {
   if (roleId === 'user') return '我'
@@ -354,6 +378,19 @@ const addRole = async () => {
     ElMessage.error('添加失败：' + error)
   } finally {
     addingRole.value = false
+  }
+}
+
+const handleBaseUrlPreset = (val: string) => {
+  switch (val) {
+    case 'oneapi':
+      newRole.value.baseUrl = ''
+      break
+    case 'custom':
+      newRole.value.baseUrl = ''
+      break
+    default:
+      newRole.value.baseUrl = ''
   }
 }
 
@@ -894,6 +931,13 @@ onMounted(() => {
 .hint-text {
   font-size: 12px;
   color: var(--text-secondary);
+}
+
+.endpoint-hint {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-top: 4px;
+  opacity: 0.8;
 }
 
 .stats-content {

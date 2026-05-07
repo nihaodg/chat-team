@@ -15,6 +15,7 @@ import (
 
 // ClaudeClient Claude API 客户端
 type ClaudeClient struct {
+	baseURL    string
 	apiKey     string
 	model      string
 	httpClient *http.Client
@@ -93,7 +94,14 @@ type ClaudeErrorResponse struct {
 
 // NewClaudeClient 创建 Claude 客户端
 func NewClaudeClient(role *models.AIRole) (*ClaudeClient, error) {
+	baseURL := role.BaseURL
+	if baseURL == "" {
+		baseURL = "https://api.anthropic.com/v1"
+	}
+	baseURL = strings.TrimRight(baseURL, "/")
+
 	return &ClaudeClient{
+		baseURL:    baseURL,
 		apiKey:     role.APIKey,
 		model:      role.Model,
 		httpClient: &http.Client{Timeout: 120 * time.Second},
@@ -116,7 +124,7 @@ func (c *ClaudeClient) Chat(ctx context.Context, messages []models.ChatMessage, 
 		return "", fmt.Errorf("failed to marshal request: %w", err)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, "POST", "https://api.anthropic.com/v1/messages", strings.NewReader(string(jsonData)))
+	req, err := http.NewRequestWithContext(ctx, "POST", c.baseURL+"/messages", strings.NewReader(string(jsonData)))
 	if err != nil {
 		return "", fmt.Errorf("failed to create request: %w", err)
 	}
@@ -163,7 +171,7 @@ func (c *ClaudeClient) ChatStream(ctx context.Context, messages []models.ChatMes
 		return fmt.Errorf("failed to marshal request: %w", err)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, "POST", "https://api.anthropic.com/v1/messages", strings.NewReader(string(jsonData)))
+	req, err := http.NewRequestWithContext(ctx, "POST", c.baseURL+"/messages", strings.NewReader(string(jsonData)))
 	if err != nil {
 		return fmt.Errorf("failed to create request: %w", err)
 	}

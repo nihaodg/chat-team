@@ -15,6 +15,7 @@ import (
 
 // GeminiClient Google Gemini API 客户端
 type GeminiClient struct {
+	baseURL    string
 	apiKey     string
 	model      string
 	httpClient *http.Client
@@ -95,7 +96,14 @@ type GeminiError struct {
 
 // NewGeminiClient 创建 Gemini 客户端
 func NewGeminiClient(role *models.AIRole) (*GeminiClient, error) {
+	baseURL := role.BaseURL
+	if baseURL == "" {
+		baseURL = "https://generativelanguage.googleapis.com/v1beta"
+	}
+	baseURL = strings.TrimRight(baseURL, "/")
+
 	return &GeminiClient{
+		baseURL:    baseURL,
 		apiKey:     role.APIKey,
 		model:      role.Model,
 		httpClient: &http.Client{Timeout: 120 * time.Second},
@@ -123,7 +131,7 @@ func (c *GeminiClient) Chat(ctx context.Context, messages []models.ChatMessage, 
 		return "", fmt.Errorf("failed to marshal request: %w", err)
 	}
 
-	url := fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s", c.model, c.apiKey)
+	url := fmt.Sprintf("%s/models/%s:generateContent?key=%s", c.baseURL, c.model, c.apiKey)
 
 	req, err := http.NewRequestWithContext(ctx, "POST", url, strings.NewReader(string(jsonData)))
 	if err != nil {
@@ -175,7 +183,7 @@ func (c *GeminiClient) ChatStream(ctx context.Context, messages []models.ChatMes
 		return fmt.Errorf("failed to marshal request: %w", err)
 	}
 
-	url := fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models/%s:streamGenerateContent?alt=sse&key=%s", c.model, c.apiKey)
+	url := fmt.Sprintf("%s/models/%s:streamGenerateContent?alt=sse&key=%s", c.baseURL, c.model, c.apiKey)
 
 	req, err := http.NewRequestWithContext(ctx, "POST", url, strings.NewReader(string(jsonData)))
 	if err != nil {
