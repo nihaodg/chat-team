@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"aichat/internal/models"
+	"chat-team/internal/models"
 )
 
 // ClaudeClient Claude API 客户端

@@ -22,6 +22,8 @@ export function GetMessages(arg1:number):Promise<Array<models.ChatMessage>>;
 
 export function GetSessions():Promise<Array<models.ChatSession>>;
 
+export function GetSkills():Promise<Array<models.Skill>>;
+
 export function GetStats():Promise<Record<string, any>>;
 
 export function QueryAI(arg1:string):Promise<string>;
@@ -35,3 +37,5 @@ export function SendMessage(arg1:string):Promise<string>;
 export function StartDebate(arg1:string,arg2:Array<string>):Promise<Array<string>>;
 
 export function SwitchSession(arg1:string):Promise<void>;
+
+export function UpdateRoleSkills(arg1:string,arg2:Array<string>):Promise<void>;

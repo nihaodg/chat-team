@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"aichat/internal/models"
+	"chat-team/internal/models"
 )
 
 // OpenAIClient OpenAI API 客户端

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"aichat/internal/models"
+	"chat-team/internal/models"
 )
 
 // GeminiClient Google Gemini API 客户端

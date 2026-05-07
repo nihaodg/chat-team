@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"aichat/internal/models"
+	"chat-team/internal/models"
 
 	_ "github.com/mattn/go-sqlite3"
 )
@@ -45,6 +45,8 @@ func initTables(db *sql.DB) error {
 			base_url TEXT,
 			system_prompt TEXT,
 			color TEXT,
+			skill_ids TEXT DEFAULT '[]',
+			is_agent INTEGER DEFAULT 0,
 			created_at DATETIME NOT NULL,
 			updated_at DATETIME NOT NULL
 		)`,
@@ -86,13 +88,19 @@ func (s *Store) SaveAIRole(role *models.AIRole) error {
 	role.UpdatedAt = now
 
 	query := `INSERT OR REPLACE INTO ai_roles
-		(id, name, avatar, description, provider, model, api_key, base_url, system_prompt, color, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+		(id, name, avatar, description, provider, model, api_key, base_url, system_prompt, color, skill_ids, is_agent, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+
+	skillIDsJSON, _ := json.Marshal(role.SkillIDs)
+	isAgent := 0
+	if role.IsAgent {
+		isAgent = 1
+	}
 
 	_, err := s.db.Exec(query,
 		role.ID, role.Name, role.Avatar, role.Description,
 		role.Provider, role.Model, role.APIKey, role.BaseURL,
-		role.SystemPrompt, role.Color, role.CreatedAt, role.UpdatedAt,
+		role.SystemPrompt, role.Color, string(skillIDsJSON), isAgent, role.CreatedAt, role.UpdatedAt,
 	)
 	return err
 }
@@ -103,7 +111,7 @@ func (s *Store) DeleteAIRole(id string) error {
 }
 
 func (s *Store) GetAIRoles() ([]*models.AIRole, error) {
-	rows, err := s.db.Query(`SELECT id, name, avatar, description, provider, model, api_key, base_url, system_prompt, color, created_at, updated_at FROM ai_roles`)
+	rows, err := s.db.Query(`SELECT id, name, avatar, description, provider, model, api_key, base_url, system_prompt, color, skill_ids, is_agent, created_at, updated_at FROM ai_roles`)
 	if err != nil {
 		return nil, err
 	}
@@ -112,9 +120,15 @@ func (s *Store) GetAIRoles() ([]*models.AIRole, error) {
 	var roles []*models.AIRole
 	for rows.Next() {
 		var r models.AIRole
-		if err := rows.Scan(&r.ID, &r.Name, &r.Avatar, &r.Description, &r.Provider, &r.Model, &r.APIKey, &r.BaseURL, &r.SystemPrompt, &r.Color, &r.CreatedAt, &r.UpdatedAt); err != nil {
+		var skillIDsJSON sql.NullString
+		var isAgent int
+		if err := rows.Scan(&r.ID, &r.Name, &r.Avatar, &r.Description, &r.Provider, &r.Model, &r.APIKey, &r.BaseURL, &r.SystemPrompt, &r.Color, &skillIDsJSON, &isAgent, &r.CreatedAt, &r.UpdatedAt); err != nil {
 			return nil, err
 		}
+		if skillIDsJSON.Valid {
+			json.Unmarshal([]byte(skillIDsJSON.String), &r.SkillIDs)
+		}
+		r.IsAgent = isAgent == 1
 		roles = append(roles, &r)
 	}
 	return roles, nil

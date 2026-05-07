@@ -6,20 +6,24 @@ import (
 	"strings"
 	"sync"
 
-	"aichat/internal/ai"
-	"aichat/internal/message"
-	"aichat/internal/models"
-	"aichat/internal/store"
+	"chat-team/internal/ai"
+	ctxmanager "chat-team/internal/context"
+	"chat-team/internal/message"
+	"chat-team/internal/models"
+	"chat-team/internal/skill"
+	"chat-team/internal/store"
 )
 
 // App struct
 type App struct {
-	ctx         context.Context
-	manager     *ai.Manager
-	bus         *message.Bus
-	store       *store.Store
-	mu          sync.Mutex
-	sessions    []*models.ChatSession
+	ctx             context.Context
+	manager         *ai.Manager
+	bus             *message.Bus
+	store           *store.Store
+	skillRegistry   *skill.Registry
+	contextManager  *ctxmanager.Manager
+	mu              sync.Mutex
+	sessions        []*models.ChatSession
 	activeSessionID string
 }
 
@@ -33,9 +37,11 @@ func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 	a.manager = ai.NewManager()
 	a.bus = message.NewBus()
+	a.skillRegistry = skill.NewRegistry()
+	a.contextManager = ctxmanager.NewManager()
 
 	var err error
-	a.store, err = store.NewStore("aichat.db")
+	a.store, err = store.NewStore("chat-team.db")
 	if err != nil {
 		fmt.Printf("Warning: Failed to initialize store: %v\n", err)
 		return
@@ -75,6 +81,32 @@ func (a *App) RemoveAIRole(id string) error {
 
 func (a *App) GetAIRoles() []*models.AIRole {
 	return a.manager.ListRoles()
+}
+
+// ====== 技能管理 ======
+
+func (a *App) GetSkills() []*models.Skill {
+	skills := a.skillRegistry.List()
+	result := make([]*models.Skill, 0, len(skills))
+	for _, s := range skills {
+		result = append(result, &models.Skill{
+			ID:          s.ID,
+			Name:        s.Name,
+			Description: s.Description,
+			Category:    s.Category,
+			Enabled:     s.Enabled,
+		})
+	}
+	return result
+}
+
+func (a *App) UpdateRoleSkills(roleID string, skillIDs []string) error {
+	role, err := a.manager.GetRole(roleID)
+	if err != nil {
+		return err
+	}
+	role.SkillIDs = skillIDs
+	return a.store.SaveAIRole(role)
 }
 
 // ====== 会话管理 ======
@@ -118,7 +150,6 @@ func (a *App) DeleteSession(id string) error {
 		return err
 	}
 
-	// 从内存中移除
 	for i, s := range a.sessions {
 		if s.ID == id {
 			a.sessions = append(a.sessions[:i], a.sessions[i+1:]...)
@@ -126,7 +157,6 @@ func (a *App) DeleteSession(id string) error {
 		}
 	}
 
-	// 如果删除的是当前会话，切换到第一个
 	if a.activeSessionID == id && len(a.sessions) > 0 {
 		a.activeSessionID = a.sessions[0].ID
 	} else if len(a.sessions) == 0 {
@@ -186,7 +216,6 @@ func (a *App) SendMessage(content string) string {
 		return ""
 	}
 
-	// 更新会话消息数
 	for _, s := range a.sessions {
 		if s.ID == sessionID {
 			s.MessageCount++
@@ -202,6 +231,7 @@ func (a *App) SendMessage(content string) string {
 	return strings.Join(mentions, ",")
 }
 
+// QueryAI 查询 AI（带智能上下文和技能匹配）
 func (a *App) QueryAI(roleID string) (string, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -215,9 +245,40 @@ func (a *App) QueryAI(roleID string) (string, error) {
 		return "", err
 	}
 
-	history, _ := a.store.GetMessagesBySession(a.activeSessionID, 20)
+	// 获取当前会话的所有消息
+	allMessages, _ := a.store.GetMessagesBySession(a.activeSessionID, 200)
 
-	reply, err := a.manager.QueryAI(a.ctx, role, history)
+	// 智能构建上下文
+	contextMsgs := a.contextManager.BuildContext(allMessages, roleID, role.SystemPrompt)
+
+	// 如果角色是 Agent 且绑定了技能，自动匹配并调用
+	if role.IsAgent && len(role.SkillIDs) > 0 {
+		// 获取最新消息用于技能匹配
+		if len(allMessages) > 0 {
+			latestMsg := allMessages[len(allMessages)-1]
+			matchedSkills := a.skillRegistry.MatchSkills(latestMsg.Content, 2)
+			
+			for _, matchedSkill := range matchedSkills {
+				// 检查是否在角色的技能列表中
+				for _, roleSkillID := range role.SkillIDs {
+					if roleSkillID == matchedSkill.ID {
+						skillResult, err := matchedSkill.Execute(a.ctx, latestMsg.Content, nil)
+						if err == nil {
+							// 将技能结果加入上下文
+							contextMsgs = append(contextMsgs, models.ChatMessage{
+								RoleID:    "system",
+								Content:   fmt.Sprintf("[技能执行结果: %s]\n%s", matchedSkill.Name, skillResult),
+								Timestamp: store.Now(),
+							})
+						}
+						break
+					}
+				}
+			}
+		}
+	}
+
+	reply, err := a.manager.QueryAI(a.ctx, role, contextMsgs)
 	if err != nil {
 		return "", err
 	}
@@ -291,7 +352,10 @@ func (a *App) StartDebate(topic string, roleIDs []string) []string {
 		debatePrompt := fmt.Sprintf("当前辩论主题：%s\n请发表你的观点和论据。", topic)
 		ctxMsg := append(history, models.ChatMessage{RoleID: "user", Content: debatePrompt})
 
-		reply, err := a.manager.QueryAI(a.ctx, role, ctxMsg)
+		// 构建智能上下文
+		contextMsgs := a.contextManager.BuildContext(ctxMsg, roleID, role.SystemPrompt)
+
+		reply, err := a.manager.QueryAI(a.ctx, role, contextMsgs)
 		if err != nil {
 			continue
 		}
@@ -345,7 +409,7 @@ func (a *App) ExportChatMarkdown() string {
 	}
 
 	var sb strings.Builder
-	sb.WriteString("# AI 群聊记录\n\n")
+	sb.WriteString("# Chat Team 群聊记录\n\n")
 	sb.WriteString(fmt.Sprintf("导出时间：%s\n\n---\n\n", store.Now().Format("2006-01-02 15:04:05")))
 
 	for _, msg := range msgs {

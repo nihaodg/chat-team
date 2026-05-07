@@ -14,6 +14,8 @@ type AIRole struct {
 	BaseURL      string    `json:"baseUrl"`
 	SystemPrompt string    `json:"systemPrompt"`
 	Color        string    `json:"color"`
+	SkillIDs     []string  `json:"skillIds"`     // 绑定的技能 ID 列表
+	IsAgent      bool      `json:"isAgent"`      // 是否为 Agent（可自主调用技能）
 	CreatedAt    time.Time `json:"createdAt"`
 	UpdatedAt    time.Time `json:"updatedAt"`
 }
@@ -31,12 +33,21 @@ type ChatMessage struct {
 
 // 聊天会话
 type ChatSession struct {
-	ID          string    `json:"id"`
-	Name        string    `json:"name"`
-	RoleIDs     []string  `json:"roleIds"`     // 会话中包含的 AI 角色
-	CreatedAt   time.Time `json:"createdAt"`
-	UpdatedAt   time.Time `json:"updatedAt"`
-	MessageCount int      `json:"messageCount"`
+	ID           string    `json:"id"`
+	Name         string    `json:"name"`
+	RoleIDs      []string  `json:"roleIds"`
+	CreatedAt    time.Time `json:"createdAt"`
+	UpdatedAt    time.Time `json:"updatedAt"`
+	MessageCount int       `json:"messageCount"`
+}
+
+// 技能定义
+type Skill struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Category    string `json:"category"`
+	Enabled     bool   `json:"enabled"`
 }
 
 // API 配置

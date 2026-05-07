@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"sync"
 
-	"aichat/internal/api"
-	"aichat/internal/models"
+	"chat-team/internal/api"
+	"chat-team/internal/models"
 )
 
 // Manager 管理所有 AI 角色

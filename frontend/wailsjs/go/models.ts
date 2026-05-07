@@ -11,6 +11,8 @@ export namespace models {
 	    baseUrl: string;
 	    systemPrompt: string;
 	    color: string;
+	    skillIds: string[];
+	    isAgent: boolean;
 	    // Go type: time
 	    createdAt: any;
 	    // Go type: time
@@ -32,6 +34,8 @@ export namespace models {
 	        this.baseUrl = source["baseUrl"];
 	        this.systemPrompt = source["systemPrompt"];
 	        this.color = source["color"];
+	        this.skillIds = source["skillIds"];
+	        this.isAgent = source["isAgent"];
 	        this.createdAt = this.convertValues(source["createdAt"], null);
 	        this.updatedAt = this.convertValues(source["updatedAt"], null);
 	    }
@@ -138,6 +142,26 @@ export namespace models {
 		    }
 		    return a;
 		}
+	}
+	export class Skill {
+	    id: string;
+	    name: string;
+	    description: string;
+	    category: string;
+	    enabled: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new Skill(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.description = source["description"];
+	        this.category = source["category"];
+	        this.enabled = source["enabled"];
+	    }
 	}
 
 }

@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"aichat/internal/models"
+	"chat-team/internal/models"
 )
 
 // NewClientByProvider 根据 provider 创建对应的 API 客户端

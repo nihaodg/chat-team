@@ -1,4 +1,4 @@
-module aichat
+module chat-team
 
 go 1.23.0
 

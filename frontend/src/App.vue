@@ -98,7 +98,7 @@
     <!-- 主聊天区域 -->
     <main class="chat-area">
       <header class="chat-header">
-        <h1>{{ activeSessionName || 'AI 群聊助手' }}</h1>
+        <h1>{{ activeSessionName || 'Chat Team' }}</h1>
         <div class="header-actions">
           <el-dropdown @command="handleExport">
             <el-button>
@@ -227,6 +227,20 @@
         <el-form-item label="系统提示">
           <el-input v-model="newRole.systemPrompt" type="textarea" :rows="3" placeholder="系统提示词" />
         </el-form-item>
+        <el-form-item label="角色类型">
+          <el-switch v-model="newRole.isAgent" active-text="Agent (可自主调用技能)" inactive-text="普通角色" />
+        </el-form-item>
+        <el-form-item v-if="newRole.isAgent" label="绑定技能">
+          <el-select v-model="newRole.skillIds" multiple placeholder="选择技能" style="width: 100%">
+            <el-option
+              v-for="s in availableSkills"
+              :key="s.id"
+              :label="s.name"
+              :value="s.id"
+            />
+          </el-select>
+          <div class="endpoint-hint">Agent 会根据问题自动调用匹配的技能</div>
+        </el-form-item>
         <el-form-item label="颜色">
           <el-color-picker v-model="newRole.color" />
         </el-form-item>
@@ -318,7 +332,8 @@ import {
   GetAIRoles, AddAIRole, RemoveAIRole, SendMessage,
   GetMessages, ClearChat, StartDebate, ExportChatJSON,
   ExportChatMarkdown, GetStats, CreateSession, GetSessions,
-  DeleteSession, SwitchSession, GetActiveSessionID, QueryAI
+  DeleteSession, SwitchSession, GetActiveSessionID, QueryAI,
+  GetSkills
 } from '../wailsjs/go/main/App'
 
 const md = new MarkdownIt()
@@ -334,8 +349,18 @@ interface AIRole {
   baseUrl?: string
   systemPrompt: string
   color: string
+  skillIds?: string[]
+  isAgent?: boolean
   createdAt?: any
   updatedAt?: any
+}
+
+interface Skill {
+  id: string
+  name: string
+  description: string
+  category: string
+  enabled: boolean
 }
 
 interface ChatMessage {
@@ -375,6 +400,7 @@ const debateTopic = ref('')
 const debateRoles = ref<string[]>([])
 const stats = ref<Record<string, any>>({})
 const messagesContainer = ref<HTMLElement | null>(null)
+const availableSkills = ref<Skill[]>([])
 
 // @ 提及
 const showMentions = ref(false)
@@ -385,7 +411,8 @@ const mentionStart = ref(0)
 // 新角色表单
 const newRole = ref<Omit<AIRole, 'id' | 'createdAt' | 'updatedAt'>>({
   name: '', avatar: '', description: '', provider: 'openai',
-  model: '', apiKey: '', baseUrl: '', systemPrompt: '', color: '#4361ee'
+  model: '', apiKey: '', baseUrl: '', systemPrompt: '', color: '#4361ee',
+  skillIds: [], isAgent: false
 })
 
 const baseUrlPreset = ref('')
@@ -463,7 +490,7 @@ const addRole = async () => {
     await AddAIRole(newRole.value as any)
     ElMessage.success('角色添加成功')
     showAddRoleDialog.value = false
-    newRole.value = { name: '', avatar: '', description: '', provider: 'openai', model: '', apiKey: '', baseUrl: '', systemPrompt: '', color: '#4361ee' }
+    newRole.value = { name: '', avatar: '', description: '', provider: 'openai', model: '', apiKey: '', baseUrl: '', systemPrompt: '', color: '#4361ee', skillIds: [], isAgent: false }
     baseUrlPreset.value = ''
     loadRoles()
   } catch (error) {
@@ -690,6 +717,10 @@ const loadRoles = async () => {
   try { roles.value = await GetAIRoles() } catch (error) { console.error('加载角色失败：', error) }
 }
 
+const loadSkills = async () => {
+  try { availableSkills.value = await GetSkills() } catch (error) { console.error('加载技能失败：', error) }
+}
+
 const loadSessions = async () => {
   try { sessions.value = await GetSessions() } catch (error) { console.error('加载会话失败：', error) }
 }
@@ -710,6 +741,7 @@ const loadActiveSession = async () => {
 
 onMounted(async () => {
   await loadRoles()
+  await loadSkills()
   await loadSessions()
   await loadActiveSession()
   if (activeSessionId.value) {

@@ -42,6 +42,10 @@ export function GetSessions() {
   return window['go']['main']['App']['GetSessions']();
 }
 
+export function GetSkills() {
+  return window['go']['main']['App']['GetSkills']();
+}
+
 export function GetStats() {
   return window['go']['main']['App']['GetStats']();
 }
@@ -68,4 +72,8 @@ export function StartDebate(arg1, arg2) {
 
 export function SwitchSession(arg1) {
   return window['go']['main']['App']['SwitchSession'](arg1);
+}
+
+export function UpdateRoleSkills(arg1, arg2) {
+  return window['go']['main']['App']['UpdateRoleSkills'](arg1, arg2);
 }
